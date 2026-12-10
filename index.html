@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121214">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Liste d'envies</title>
+<style>
+:root { --bg:#121214; --surface:#1a1a1d; --surface-3:#2b2b30; --line:#2f2f35; --text:#ececea; --text-2:#a9a9ae; --text-3:#74747b; --accent:#b9cbbd; --ink:#15201a; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+body { font-size: 15px; line-height: 1.45; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 56px 28px 72px; }
+.mark { display: inline-flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 14px; letter-spacing: .02em; }
+.mark i { width: 12px; height: 12px; border-radius: 4px; background: var(--accent); }
+h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.08; letter-spacing: -0.025em; margin: 18px 0 0; font-weight: 700; }
+.msg { margin: 14px 0 0; color: var(--text-2); font-size: 17px; max-width: 620px; white-space: pre-line; }
+.meta { margin: 20px 0 34px; color: var(--text-3); font-size: 14px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; color: inherit; text-decoration: none; transition: border-color .15s; }
+a.card:hover { border-color: var(--text-3); }
+.img { position: relative; aspect-ratio: 1/1; background: var(--surface-3); }
+.img .ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font-size: 44px; font-weight: 300; }
+.img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.body { padding: 14px 16px 16px; display: grid; gap: 6px; flex: 1; align-content: start; }
+.name { font-weight: 500; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.note { color: var(--text-2); font-size: 13.5px; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.price { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; }
+.go { color: var(--accent); font-size: 13.5px; white-space: nowrap; }
+.empty { color: var(--text-2); padding: 40px 0; }
+footer { margin-top: 40px; color: var(--text-3); font-size: 13px; }
+@media (max-width: 620px) {
+  .wrap { padding: 36px 16px 56px; }
+  .grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  .body { padding: 10px 11px 12px; }
+  .name { font-size: 14.5px; }
+  .go { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="empty">Chargement…</p></div>
+<script>
+'use strict';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = v => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v) + ' €';
+const safe = u => /^https?:\/\//i.test(u || '') ? u : '';
+const site = u => { try { return new URL(u).hostname.replace(/^www\d?\./, ''); } catch { return ''; } };
+async function decode(h) {
+  const b64 = h.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(stream).text());
+}
+(async () => {
+  const el = document.getElementById('app');
+  const h = location.hash.slice(1);
+  if (!h) { el.innerHTML = '<p class="empty">Ce lien est incomplet. Demande-le à nouveau à la personne qui te l\'a envoyé.</p>'; return; }
+  let d;
+  try { d = await decode(h); } catch { el.innerHTML = '<p class="empty">Ce lien n\'a pas pu être lu. Il a peut-être été coupé en le copiant.</p>'; return; }
+  const items = d.i || [];
+  document.title = d.t || 'Liste d\'envies';
+  const card = ([name, price, url, img, note, size]) => {
+    url = safe(url); img = safe(img);
+    const inner = `<div class="img"><span class="ph">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>
+      <div class="body"><div class="name">${esc(name)}</div>${size ? `<div class="note">Taille ${esc(size)}</div>` : ''}${note ? `<div class="note">${esc(note)}</div>` : ''}
+      <div class="row">${d.p && price ? `<span class="price">${eur(price)}</span>` : '<span></span>'}${url ? `<span class="go">${esc(site(url))} ↗</span>` : ''}</div></div>`;
+    return url ? `<a class="card" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : `<div class="card">${inner}</div>`;
+  };
+  el.innerHTML = `<div class="mark"><i></i>Liste d'envies${d.n ? ' de ' + esc(d.n) : ''}</div>
+    <h1>${esc(d.t || 'Mes envies')}</h1>
+    ${d.m ? `<p class="msg">${esc(d.m)}</p>` : ''}
+    <p class="meta">${items.length} idée${items.length > 1 ? 's' : ''}${d.d ? ' · mise à jour le ' + esc(new Date(d.d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })) : ''}. Touche une idée pour voir l'article.</p>
+    ${items.length ? `<div class="grid">${items.map(card).join('')}</div>` : '<p class="empty">La liste est vide pour l\'instant.</p>'}
+    <footer>Cette page n'enregistre rien : la liste est contenue dans le lien.</footer>`;
+})();
+</script>
+</body>
+</html>
