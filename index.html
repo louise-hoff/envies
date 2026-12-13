@@ -98,7 +98,9 @@ async function decode(h) {
   const items = (d.i || []).map(([name, price, url, img, note, size, k], n) => ({ name, price: +price || 0, url: safe(url), img: safe(img), note, size, k, n }));
   document.title = d.t || 'Liste d\'envies';
   const db = safe(d.r).replace(/\/+$/, ''), lk = String(d.l || '').replace(/[^\w-]/g, '');
-  const canBook = !!(db && lk);
+  // d.g = [id du formulaire Google, n° du champ, adresse CSV publiée de la feuille des réponses]
+  const g = Array.isArray(d.g) && d.g.length === 3 ? { f: String(d.g[0]).replace(/[^\w-]/g, ''), e: String(d.g[1]).replace(/\D/g, ''), c: safe(d.g[2]) } : null;
+  const canBook = !!((db || (g && g.f && g.e && g.c)) && lk);
   const MINE = 'envies-mine-' + lk;
   let mine = {}; try { mine = JSON.parse(localStorage.getItem(MINE) || '{}'); } catch { }
   let booked = {}, err = '', confirmK = '';
@@ -114,15 +116,61 @@ async function decode(h) {
     return (fire ? j : j && j[lk]) || {};
   }
   const patch = body => fetch(db, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [lk]: body }) });
+  // Formulaire Google : chaque choix ou annulation est une réponse « liste|cadeau|+ » ou « …|- » ; la feuille publiée en CSV donne l'état.
+  const LOCAL = 'envies-local-' + lk;
+  let local = {}; try { local = JSON.parse(localStorage.getItem(LOCAL) || '{}'); } catch { }
+  const saveLocal = () => { try { localStorage.setItem(LOCAL, JSON.stringify(local)); } catch { } };
+  function csvRows(t) {
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) { if (c === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+      else cur += c;
+    }
+    if (cur || row.length) { row.push(cur); rows.push(row); }
+    return rows;
+  }
+  async function gFetch() {
+    const r = await fetch(g.c + (g.c.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw 0;
+    const out = {}, seen = {};
+    for (const row of csvRows(await r.text()).slice(1)) {
+      const [l, k, op] = String(row[row.length - 1] || '').trim().split('|');
+      if (l !== lk || !k) continue;
+      seen[k] = 1;
+      if (op === '-') delete out[k]; else out[k] = { at: row[0] };
+    }
+    // La feuille publiée peut avoir quelques minutes de retard : on garde nos propres choix récents.
+    const now = Date.now();
+    for (const [k, v] of Object.entries(local)) {
+      if (now - v.t > 15 * 60 * 1000) { delete local[k]; continue; }
+      if (v.op === '+') out[k] = out[k] || { at: v.t }; else delete out[k];
+    }
+    saveLocal();
+    return out;
+  }
+  async function gSend(k, op) {
+    const body = new URLSearchParams({ ['entry.' + g.e]: `${lk}|${k}|${op}` });
+    await fetch(`https://docs.google.com/forms/d/e/${g.f}/formResponse`, { method: 'POST', mode: 'no-cors', body });
+    local[k] = { op, t: Date.now() }; saveLocal();
+  }
   async function load() {
     if (!canBook) return;
-    try { booked = await fetchAll(); err = ''; }
+    try { booked = g && !db ? await gFetch() : await fetchAll(); err = ''; }
     catch { err = 'Impossible de voir les cadeaux déjà choisis pour le moment. Réessaie dans un instant.'; }
   }
   async function book(k) {
     try {
       let r;
-      if (fire) r = await fetch(ref(k), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: Date.now() }) });
+      if (g && !db) {
+        booked = await gFetch();
+        if (booked[k] && !mine[k]) { err = 'Oups, quelqu\'un a déjà choisi ce cadeau.'; return; }
+        await gSend(k, '+'); r = { ok: true };
+      }
+      else if (fire) r = await fetch(ref(k), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: Date.now() }) });
       else { booked = await fetchAll(); if (booked[k]) r = { ok: false }; else r = await patch({ [k]: { at: Date.now() } }); }
       if (!r.ok) { await load(); err = booked[k] ? 'Oups, quelqu\'un vient de choisir ce cadeau juste avant toi.' : 'Le choix n\'a pas pu être enregistré. Réessaie.'; return; }
       booked[k] = { at: Date.now() }; mine[k] = 1; err = '';
@@ -130,7 +178,11 @@ async function decode(h) {
     try { localStorage.setItem(MINE, JSON.stringify(mine)); } catch { }
   }
   async function unbook(k) {
-    try { const r = fire ? await fetch(ref(k), { method: 'DELETE' }) : await patch({ [k]: null }); if (!r.ok) throw 0; delete booked[k]; delete mine[k]; err = ''; }
+    try {
+      if (g && !db) await gSend(k, '-');
+      else { const r = fire ? await fetch(ref(k), { method: 'DELETE' }) : await patch({ [k]: null }); if (!r.ok) throw 0; }
+      delete booked[k]; delete mine[k]; err = '';
+    }
     catch { err = 'L\'annulation n\'a pas marché. Réessaie.'; }
     try { localStorage.setItem(MINE, JSON.stringify(mine)); } catch { }
   }
